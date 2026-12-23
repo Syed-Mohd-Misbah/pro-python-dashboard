@@ -1,5 +1,6 @@
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
@@ -46,8 +47,39 @@ def save_data(df: pd.DataFrame) -> None:
     out.to_csv(DATA_FILE, index=False)
 
 
-def time_greeting() -> str:
-    hour = datetime.now().hour
+def get_visitor_now() -> datetime:
+    tz_name = None
+    tz_offset = None
+
+    try:
+        tz_name = getattr(st.context, "timezone", None)
+        tz_offset = getattr(st.context, "timezone_offset", None)
+    except Exception:
+        pass
+
+    # 1. Preferred: visitor's browser IANA timezone (e.g. "Asia/Kolkata", "America/New_York")
+    if tz_name:
+        try:
+            return datetime.now(ZoneInfo(tz_name))
+        except Exception:
+            pass
+
+    # 2. Backup: browser minute offset (JS getTimezoneOffset sign: UTC - local)
+    if tz_offset is not None:
+        try:
+            return datetime.now(timezone(timedelta(minutes=-int(tz_offset))))
+        except Exception:
+            pass
+
+    # 3. Fallback: IST
+    try:
+        return datetime.now(ZoneInfo("Asia/Kolkata"))
+    except Exception:
+        return datetime.now(timezone(timedelta(hours=5, minutes=30)))
+
+
+def time_greeting(now: datetime) -> str:
+    hour = now.hour
     if hour < 12:
         return "Good morning"
     if hour < 17:
@@ -227,6 +259,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+visitor_now = get_visitor_now()
 df = load_data()
 
 # --- SIDEBAR ---
@@ -255,7 +288,7 @@ with st.sidebar:
         tx_cat = st.text_input("Category", value="Food" if tx_type == "Expense" else "Income")
         tx_amount = st.number_input("Amount (₹)", min_value=1.0, step=100.0, value=500.0)
         tx_note = st.text_input("Quick note (optional)", placeholder="Short context...")
-        tx_date = st.date_input("Date")
+        tx_date = st.date_input("Date", value=visitor_now.date())
         submitted = st.form_submit_button("Save entry")
 
     if submitted and tx_title.strip():
@@ -305,11 +338,14 @@ else:
 # --- HEADER ---
 h_left, h_right = st.columns([3.5, 1])
 with h_left:
-    today_str = datetime.now().strftime("%A, %d %B %Y")
+    tz_label = visitor_now.strftime("%Z")
+    today_str = visitor_now.strftime("%A, %d %B %Y · %I:%M %p")
+    if tz_label:
+        today_str = f"{today_str} {tz_label}"
     st.markdown(
         f"""
         <div class="hero-eyebrow">{today_str}</div>
-        <h1 class="hero-title">{time_greeting()}, Misbah.</h1>
+        <h1 class="hero-title">{time_greeting(visitor_now)}, Misbah.</h1>
         <p class="hero-note">{human_summary}</p>
         """,
         unsafe_allow_html=True,
